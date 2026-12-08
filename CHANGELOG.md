@@ -2,6 +2,12 @@
 
 The update window in the app shows the release notes of the newest release; they are written from this file.
 
+## v0.1.9
+
+- **Machine Rail's look, everywhere:** a board's head shows the computer's Machine Rail tile (its picture, icon or letters, else its initials) in its color, instead of a plain colored square.
+- **Space colors:** a space given a color (right-click in the spaces list) has a short bar in that color before its name, as in the spaces list.
+- **Session names:** a session renamed in Machine Rail shows that name on the map too.
+
 ## v0.1.8
 
 - **Arrows start where you are:** the first arrow press now selects the terminal you were in when you opened the map and shows its card; the next presses move. Before, the selection was lost while the map was still loading, so the first press jumped to the top.

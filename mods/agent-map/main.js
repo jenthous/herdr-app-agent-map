@@ -28,7 +28,7 @@ import { demo } from "./demo.js";
 // "Update Agent Map" in the header when a newer release is out.
 const UPDATER = makeUpdater({
   repo: "jenthous/herdr-app-agent-map",
-  version: "0.1.8",
+  version: "0.1.9",
   key: "agent-map.update",
   mod: "agent-map",
   name: "Agent Map",
@@ -40,6 +40,22 @@ const QUIET = 12 * 3600e3;
 const DAY = 86400e3;
 const LOCAL = "@local";
 const COLORS = { indigo: "#5e6ad2", ocean: "#3d7ea6", teal: "#2f8a80", moss: "#5f8a5b", amber: "#b0873e", rust: "#b0634b", rose: "#b05a78", plum: "#7d62a8", slate: "#64748b" };
+// Space colors as session-spaces draws them (shared "space.colors": a name or #hex; NO_COLOR is none).
+const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+const NO_COLOR = "#7c818b";
+const spaceHex = (t, id) => {
+  const c = (shared("space.colors") ?? {})[id];
+  const hex = !c || c === NO_COLOR ? null : c.startsWith("#") ? c : (MARK[c] ?? t[c]);
+  return /^#[0-9a-f]{6}$/i.test(hex ?? "") ? hex : null;
+};
+// A space's color as a short bar before its name (none when it has no color).
+const stripe = (t, id) => { const c = spaceHex(t, id); return c ? div().w(3).h(14).flex_none().rounded(2).bg(c) : null; };
+// Machine Rail's tile: its picture, icon or letters (shared "machine.prefs".icon), else initials.
+const initials = (label) => {
+  const words = String(label ?? "").replace(/[-_.]?mac$/i, "").split(/[\s\-_.]+/).filter(Boolean);
+  const s = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? String(label ?? "")).slice(0, 2);
+  return s.toUpperCase();
+};
 const RANK = { blocked: 4, working: 3, done: 2, idle: 1, shell: 0 };
 
 const STR = {
@@ -246,7 +262,8 @@ export default class AgentMap extends View {
       address: k.address, name: k.name || k.address.split("/").pop(), status: k.status || "idle", alsoTab: inPane.has(k.address),
     }));
     const entryOf = new Map();
-    for (const g of this.groups ?? []) for (const e of g.entries) entryOf.set(e.name ?? null, { g, session: e.session });
+    const alias = (shared("machine.prefs") ?? {}).alias ?? {};
+    for (const g of this.groups ?? []) for (const e of g.entries) entryOf.set(e.name ?? null, { g, session: e.session, label: alias[`s:${e.name ?? LOCAL}`] || null });
     const out = new Map();
     for (const g of this.groups ?? []) out.set(g.key, { g, label: g.key === LOCAL ? (g.label || T.thisComputer) : g.label, color: COLORS[g.color] ?? null, sessions: new Map() });
     for (const sp of spaces()) {
@@ -254,7 +271,7 @@ export default class AgentMap extends View {
       if (!where) continue;
       const box = out.get(where.g.key);
       const sname = where.session ?? "";
-      if (!box.sessions.has(sname)) box.sessions.set(sname, { name: sname, spaces: [], loose: [] });
+      if (!box.sessions.has(sname)) box.sessions.set(sname, { name: sname, label: where.label, spaces: [], loose: [] });
       const tabs = sp.tabs.map((tb) => ({
         id: tb.id, name: tb.name,
         terms: ps.filter((p) => p.tab === tb.id && p.terminal).map((p) => ({
@@ -274,7 +291,7 @@ export default class AgentMap extends View {
       const where = entryOf.get(k.address.includes("/") ? k.address.split("/")[0] : null);
       if (!where) continue;
       const box = out.get(where.g.key), sname = where.session ?? "";
-      if (!box.sessions.has(sname)) box.sessions.set(sname, { name: sname, spaces: [], loose: [] });
+      if (!box.sessions.has(sname)) box.sessions.set(sname, { name: sname, label: where.label, spaces: [], loose: [] });
       box.sessions.get(sname).loose.push({
         address: k.address, name: k.name || k.program?.name || k.address.split("/").pop(), status: k.status || "bg",
         alsoTab: false, loose: true, since: k.created_ms ?? null,
@@ -648,6 +665,20 @@ export default class AgentMap extends View {
       .child(one("idle", n.idle));
   }
 
+  // The board's mark, as its Machine Rail tile shows it, in the machine's color.
+  machineIcon(t, b) {
+    const ic = ((shared("machine.prefs") ?? {}).icon ?? {})[`g:${b.g.key}`] ?? {};
+    const fill = b.color ?? null, size = 20;
+    const box = div().size(size).flex_none().flex().items_center().justify_center().rounded(6).font_bold()
+      .when(Boolean(fill), (el) => el.bg(fill + "2e").text_color(fill))
+      .when(!fill, (el) => el.bg(t.raised).text_color(t.muted));
+    if (ic.image) return box.child(image(ic.image).w(size).h(size).rounded(6));
+    if (ic.glyph) return box.child(svg(`mods/machine-switch/icons/${ic.glyph}.svg`).size(12));
+    if (ic.text) { const n = [...ic.text].length; return box.text_size(n === 1 ? 13 : n >= 3 ? 7.5 : 9).child(ic.text); }
+    if (b.g.key === LOCAL && !b.g.label) return box.child(svg("mods/workspace-chrome/monitor.svg").size(12));
+    return box.text_size(9).child(initials(b.label));
+  }
+
   // A board: null when nothing in it is shown.
   board(t, T, b, bi, q) {
     const terms = (s) => s.spaces.flatMap((sp) => sp.tabs.flatMap((tb) => tb.terms));
@@ -665,7 +696,7 @@ export default class AgentMap extends View {
         ? v_flex().mx(8).mt(8).rounded(8).border_1().border_color(t.border)
           .child(h_flex().h(26).px(10).gap(6).items_center().border_b(1).border_color(t.border).text_size(11.5)
             .child(div().text_color(t.dim).child(T.session))
-            .child(div().font_semibold().text_color(t.muted).child(s.name || T.defaultSession))
+            .child(div().font_semibold().text_color(t.muted).child(s.label || s.name || T.defaultSession))
             .child(div().flex_1()).child(this.counts(t, terms(s).filter((x) => this.shells || x.app))))
           .child(part.el)
         : part.el);
@@ -674,7 +705,7 @@ export default class AgentMap extends View {
     const el = v_flex().rounded(10).border_1().border_color(mine.some((x) => x.status === "blocked") ? alpha(t.blocked, "99") : t.border).bg(t.background).pb(multi ? 8 : 0)
       .child(h_flex().id(`am-head-${b.g.key}`).h(36).px(12).gap(8).items_center().border_b(1).border_color(t.border).cursor_pointer()
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.drag = b.g.key; this.over = null; cx.notify(); })
-        .child(div().size(10).rounded(3).bg(color))
+        .child(this.machineIcon(t, b))
         .child(div().font_semibold().child(b.label))
         .when(multi, (el) => el.child(div().px(5).rounded(5).border_1().border_color(t.border).text_size(10.5).text_color(t.dim).child(T.sessions(b.sessions.length))))
         .child(div().flex_1()).child(this.counts(t, mine)))
@@ -697,13 +728,14 @@ export default class AgentMap extends View {
         continue;
       }
       if (flat) {
-        rows.push({ el: this.leaf(t, T, bi, x0, sp.name, units[0].tb.name !== sp.name ? units[0].tb.name : null), into: 5 });
+        rows.push({ el: this.leaf(t, T, bi, x0, sp.name, units[0].tb.name !== sp.name ? units[0].tb.name : null, null, sp.id), into: 5 });
         weight += 1 + x0.bg.length;
       } else if (!this.all && !q && !xs.some((x) => this.live(x) || this.here(x) || x.bg.length)) {
         rows.push({ el: this.folded(t, T, bi, sp, units), into: 0 });
         weight += 1 + xs.length;
       } else {
         const head = h_flex().h(24).px(8).gap(6).items_center().rounded(6).border_1().border_dashed().border_color(t.border)
+          .children([stripe(t, sp.id)].filter(Boolean))
           .child(div().min_w(0).truncate().font_medium().child(sp.name))
           .child(div().flex_none().text_size(11).text_color(t.dim).child(units.length > 1 ? T.tabs(units.length) : T.terms(xs.length)));
         const kids = units.flatMap((u) => u.xs.map((x) => ({ el: this.leaf(t, T, bi, x, null, u.tb.name), mid: 12, into: 5 })));
@@ -777,7 +809,7 @@ export default class AgentMap extends View {
   }
 
   // One terminal: a line (with its name and tab), then its sub-agents as pills.
-  leaf(t, T, bi, x, name, tab, step = null) {
+  leaf(t, T, bi, x, name, tab, step = null, spaceId = null) {
     const on = this.row(x.address, bi, () => this.goTerm(x));
     const sc = this.statusColor(t, x.status);
     const at = this.since(x);
@@ -802,6 +834,7 @@ export default class AgentMap extends View {
       .on_hover(this.hoverOn(x.address, [name, tab].filter(Boolean).join(" · ") || x.address, bi))
       // like the sidebar's agent list: the agent's icon first, its status mark last
       .child(icon ? this.appIcon(t, x, 14) : this.dot(t, x.status))
+      .children([spaceId && stripe(t, spaceId)].filter(Boolean))
       .when(Boolean(name), (el) => el.child(div().flex_none().max_w(200).truncate().font_medium().text_color(lead).child(name)))
       .when(Boolean(tab), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(name ? t.muted : lead).child(tab)))
       .when(!tab, (el) => el.child(div().flex_1()))
@@ -840,6 +873,7 @@ export default class AgentMap extends View {
   // dimmer in four steps (under 12 h, under a day, 1–3 days, older or unknown).
   folded(t, T, bi, sp, units) {
     const head = h_flex().h(24).px(8).gap(6).items_center().rounded(6).border_1().border_dashed().border_color(t.border).text_color(t.muted)
+      .children([stripe(t, sp.id)].filter(Boolean))
       .child(div().min_w(0).truncate().font_medium().text_color(t.foreground).child(sp.name))
       .child(div().flex_none().text_size(11).text_color(t.dim).child(`${units.length > 1 ? T.tabs(units.length) : T.terms(units[0].xs.length)} ${T.resting}`));
     const now = Date.now();
